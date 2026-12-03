@@ -3,62 +3,63 @@ import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateExternalUrl } from './server/proxyGuard.ts';
-import { getRecorderBridgeScript } from './server/recorderBridge.ts';
+import {
+  renderProxyErrorHtml,
+  rewriteCssUrls,
+  rewriteJsImports,
+  rewriteProxiedHtml,
+} from './server/proxyRewriter.ts';
 import { renderDemoSite } from './server/demoSites.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PORT = 3000;
-const MAX_PROXY_BYTES = 5 * 1024 * 1024; // 5 MB
+const MAX_PROXY_BYTES = 10 * 1024 * 1024; // 10 MB
 
-function escapeHtml(input: string): string {
-  return input
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
+const ALLOWED_PROXY_METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']);
 
-function injectIntoHtml(html: string, targetUrl: string): string {
-  const baseTag = `<base href="${escapeHtml(targetUrl)}" />`;
-  const bridge = getRecorderBridgeScript({ initialTargetUrl: targetUrl, isProxy: true });
-
-  // Strip restrictive meta CSP tags if present so the bridge script can run in proxy iframe
-  let cleaned = html.replace(/<meta[^>]+http-equiv=["']?Content-Security-Policy["']?[^>]*>/gi, '');
-
-  if (/<head[^>]*>/i.test(cleaned)) {
-    cleaned = cleaned.replace(/<head[^>]*>/i, (match) => `${match}\n${baseTag}`);
-  } else {
-    cleaned = `${baseTag}\n${cleaned}`;
-  }
-
-  if (/<\/body>/i.test(cleaned)) {
-    cleaned = cleaned.replace(/<\/body>/i, `${bridge}\n</body>`);
-  } else {
-    cleaned = `${cleaned}\n${bridge}`;
-  }
-
-  return cleaned;
-}
-
-async function fetchWithSafeRedirects(initialUrl: URL, maxRedirects = 5): Promise<{ response: Response; finalUrl: string }> {
+async function fetchWithSafeRedirects(
+  initialUrl: URL,
+  method: string,
+  reqHeaders: express.Request['headers'],
+  bodyBuffer?: Buffer,
+  maxRedirects = 5
+): Promise<{ response: Response; finalUrl: string }> {
   let currentUrl = initialUrl;
+  let currentMethod = method;
+  let currentBody = bodyBuffer;
 
   for (let hop = 0; hop <= maxRedirects; hop += 1) {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 12000);
+    const timeout = setTimeout(() => controller.abort(), 15000);
+
+    const forwardHeaders: Record<string, string> = {
+      'User-Agent':
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      Accept:
+        typeof reqHeaders.accept === 'string'
+          ? reqHeaders.accept
+          : 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      'Accept-Language': 'en-US,en;q=0.9',
+    };
+    if (typeof reqHeaders['content-type'] === 'string' && currentBody) {
+      forwardHeaders['Content-Type'] = reqHeaders['content-type'];
+    }
+    if (typeof reqHeaders.authorization === 'string') {
+      forwardHeaders.Authorization = reqHeaders.authorization;
+    }
 
     let res: Response;
     try {
       res = await fetch(currentUrl.toString(), {
-        method: 'GET',
+        method: currentMethod,
         redirect: 'manual',
         signal: controller.signal,
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (compatible; StepForgeQA/1.0)',
-          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        },
+        headers: forwardHeaders,
+        body:
+          currentBody && currentMethod !== 'GET' && currentMethod !== 'HEAD'
+            ? new Uint8Array(currentBody)
+            : undefined,
       });
     } finally {
       clearTimeout(timeout);
@@ -71,6 +72,10 @@ async function fetchWithSafeRedirects(initialUrl: URL, maxRedirects = 5): Promis
       }
       const nextUrl = new URL(location, currentUrl).toString();
       currentUrl = await validateExternalUrl(nextUrl);
+      if (res.status === 301 || res.status === 302 || res.status === 303) {
+        currentMethod = 'GET';
+        currentBody = undefined;
+      }
       continue;
     }
 
@@ -82,7 +87,6 @@ async function fetchWithSafeRedirects(initialUrl: URL, maxRedirects = 5): Promis
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '2mb' }));
 
   // Built-in interactive demo applications
   app.get('/demo/:slug', (req, res) => {
@@ -95,8 +99,14 @@ async function startServer() {
     res.send(html);
   });
 
-  // SSRF-hardened reverse proxy for live external website testing
-  app.get('/api/proxy', async (req, res) => {
+  // SSRF-hardened reverse proxy for live external website testing (HTML, CSS, JS, images, API calls)
+  app.all('/api/proxy', express.raw({ type: '*/*', limit: '2mb' }), async (req, res) => {
+    const method = req.method.toUpperCase();
+    if (!ALLOWED_PROXY_METHODS.has(method)) {
+      res.status(405).send('Method not allowed.');
+      return;
+    }
+
     const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
     if (!rawUrl) {
       res.status(400).send('Missing ?url= parameter.');
@@ -105,42 +115,57 @@ async function startServer() {
 
     try {
       const validatedUrl = await validateExternalUrl(rawUrl);
-      const { response, finalUrl } = await fetchWithSafeRedirects(validatedUrl);
-      const contentType = response.headers.get('content-type') || 'text/html; charset=utf-8';
+      const bodyBuf = Buffer.isBuffer(req.body) && req.body.length > 0 ? req.body : undefined;
+      const { response, finalUrl } = await fetchWithSafeRedirects(
+        validatedUrl,
+        method,
+        req.headers,
+        bodyBuf
+      );
 
+      const contentType = (response.headers.get('content-type') || 'application/octet-stream').toLowerCase();
       const buf = Buffer.from(await response.arrayBuffer());
       if (buf.byteLength > MAX_PROXY_BYTES) {
-        res.status(413).send('Target page exceeds the 5 MB proxy limit.');
+        res.status(413).send('Target resource exceeds the 10 MB proxy limit.');
         return;
       }
 
-      if (contentType.toLowerCase().includes('text/html') || contentType.toLowerCase().includes('application/xhtml+xml')) {
-        const html = injectIntoHtml(buf.toString('utf-8'), finalUrl);
+      if (contentType.includes('text/html') || contentType.includes('application/xhtml+xml')) {
+        const html = rewriteProxiedHtml(buf.toString('utf-8'), finalUrl);
         res.status(response.status);
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
         res.send(html);
         return;
       }
 
+      if (contentType.includes('text/css')) {
+        const css = rewriteCssUrls(buf.toString('utf-8'), finalUrl);
+        res.status(response.status);
+        res.setHeader('Content-Type', 'text/css; charset=utf-8');
+        res.send(css);
+        return;
+      }
+
+      if (
+        contentType.includes('javascript') ||
+        contentType.includes('ecmascript') ||
+        finalUrl.split('?')[0].endsWith('.js') ||
+        finalUrl.split('?')[0].endsWith('.mjs')
+      ) {
+        const js = rewriteJsImports(buf.toString('utf-8'), finalUrl);
+        res.status(response.status);
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.send(js);
+        return;
+      }
+
       res.status(response.status);
-      res.setHeader('Content-Type', contentType);
+      res.setHeader('Content-Type', response.headers.get('content-type') || 'application/octet-stream');
       res.send(buf);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unable to fetch target URL.';
-      res.status(502).setHeader('Content-Type', 'text/html; charset=utf-8').send(`<!doctype html>
-<html lang="en">
-<head><meta charset="UTF-8" /><title>Proxy Error</title>
-<style>body{font-family:system-ui,sans-serif;background:#F8FAFC;color:#0F172A;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;}
-.box{max-width:460px;background:#FFF;border:1px solid #E2E8F0;border-radius:8px;padding:24px;}
-h1{font-size:17px;margin:0 0 8px 0;color:#B91C1C;}p{font-size:13px;color:#475569;margin:0;line-height:1.5;}</style>
-</head>
-<body>
-  <div class="box">
-    <h1>Could not load target website</h1>
-    <p>${escapeHtml(message)}</p>
-  </div>
-</body>
-</html>`);
+      res.status(502).setHeader('Content-Type', 'text/html; charset=utf-8').send(renderProxyErrorHtml(message));
     }
   });
 

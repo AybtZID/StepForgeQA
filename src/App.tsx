@@ -64,7 +64,8 @@ export default function App() {
   >({});
   const [bridgeConnected, setBridgeConnected] = useState<boolean>(false);
   const [frameKey, setFrameKey] = useState<number>(0);
-  const [loadedUrl, setLoadedUrl] = useState<string>('');
+  const [frameLoadUrl, setFrameLoadUrl] = useState<string>('');
+  const [displayUrl, setDisplayUrl] = useState<string>('');
   const [notice, setNotice] = useState<{ kind: 'info' | 'error'; text: string } | null>(null);
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -82,10 +83,11 @@ export default function App() {
     [suites, activeSuiteId]
   );
 
-  // Sync loadedUrl when switching active suite
+  // Sync frameLoadUrl & displayUrl when switching active suite
   useEffect(() => {
     if (activeSuite) {
-      setLoadedUrl(activeSuite.targetUrl);
+      setFrameLoadUrl(activeSuite.targetUrl);
+      setDisplayUrl(activeSuite.targetUrl);
       setSelectedStepId(activeSuite.steps[0]?.id ?? null);
       setBridgeConnected(false);
     }
@@ -139,8 +141,16 @@ export default function App() {
       const data = event.data;
       if (!data || data.channel !== BRIDGE_CHANNEL) return;
 
+      if (data.type === 'URL_CHANGED' && typeof data.url === 'string') {
+        setDisplayUrl(data.url);
+        return;
+      }
+
       if (data.type === 'BRIDGE_READY') {
         setBridgeConnected(true);
+        if (typeof data.url === 'string' && data.url) {
+          setDisplayUrl(data.url);
+        }
         postToBridge({ type: 'SET_MODE', mode: browserModeRef.current });
         const waiters = bridgeReadyResolvers.current.splice(0);
         waiters.forEach((resolve) => resolve());
@@ -205,7 +215,8 @@ export default function App() {
     (nextUrl: string) => {
       if (!activeSuite) return;
       setBridgeConnected(false);
-      setLoadedUrl(nextUrl);
+      setFrameLoadUrl(nextUrl);
+      setDisplayUrl(nextUrl);
       setFrameKey((k) => k + 1);
       updateSuite(activeSuite.id, (s) => ({ ...s, targetUrl: nextUrl }));
 
@@ -246,7 +257,7 @@ export default function App() {
         targetLabel: 'Start Page',
         activeStrategy: 'css',
         locators: { css: 'body' },
-        value: loadedUrl || activeSuite.targetUrl,
+        value: displayUrl || activeSuite.targetUrl,
         expectedResult: 'Target website loads',
         timeoutMs: 5000,
       };
@@ -332,7 +343,8 @@ export default function App() {
     setRunningStepLabel(`Loading ${initialUrl}...`);
     const readyPromise = waitForBridgeReady(12000);
     setBridgeConnected(false);
-    setLoadedUrl(initialUrl);
+    setFrameLoadUrl(initialUrl);
+    setDisplayUrl(initialUrl);
     setFrameKey((k) => k + 1);
 
     try {
@@ -374,7 +386,8 @@ export default function App() {
         if (step.id !== firstOpen?.id) {
           const nextReady = waitForBridgeReady(12000);
           setBridgeConnected(false);
-          setLoadedUrl(nextUrl);
+          setFrameLoadUrl(nextUrl);
+          setDisplayUrl(nextUrl);
           setFrameKey((k) => k + 1);
           try {
             await nextReady;
@@ -613,7 +626,7 @@ export default function App() {
     ? runHistory.find((r) => r.suiteId === activeSuite.id)
     : undefined;
 
-  const iframeSrc = toFrameSrc(loadedUrl || activeSuite?.targetUrl || '/demo/store');
+  const iframeSrc = toFrameSrc(frameLoadUrl || activeSuite?.targetUrl || '/demo/store');
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-[#0F172A]">
@@ -722,7 +735,7 @@ export default function App() {
                   <LiveBrowserPane
                     iframeRef={iframeRef}
                     frameKey={frameKey}
-                    targetUrl={loadedUrl || activeSuite.targetUrl}
+                    targetUrl={displayUrl || activeSuite.targetUrl}
                     iframeSrc={iframeSrc}
                     mode={browserMode}
                     playbackDelayMs={playbackDelayMs}

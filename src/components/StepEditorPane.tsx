@@ -56,7 +56,7 @@ export function StepEditorPane({
     : null;
 
   return (
-    <div className="bg-white border border-slate-200 rounded-lg flex flex-col h-[660px] overflow-hidden">
+    <div className="bg-white border border-slate-200 rounded-lg flex flex-col min-h-[640px] h-[calc(100vh-205px)] overflow-hidden">
       <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-2 bg-slate-50/70">
         <div>
           <h3 className="text-sm font-semibold text-slate-900">Recorded Test Steps</h3>

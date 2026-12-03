@@ -48,10 +48,12 @@ export function getRecorderBridgeScript(options: {
 
   function getLogicalUrl() {
     if (CONFIG.isProxy) {
+      if (window.__stepforgeCurrentUrl) return window.__stepforgeCurrentUrl;
       try {
         var u = new URL(window.location.href);
         var target = u.searchParams.get('url');
         if (target) return target;
+        return new URL(window.location.pathname + window.location.search + window.location.hash, CONFIG.initialTargetUrl).toString();
       } catch (e) {}
       return CONFIG.initialTargetUrl;
     }
@@ -501,22 +503,25 @@ export function getRecorderBridgeScript(options: {
         url: getLogicalUrl()
       });
     }
+  }, true);
 
-    // Rewrite external anchor navigation when running inside /api/proxy
-    if (CONFIG.isProxy) {
+  // Bubble-phase fallback for traditional <a href> links when running inside /api/proxy
+  if (CONFIG.isProxy) {
+    document.addEventListener('click', function(e) {
+      if (e.defaultPrevented || mode === 'assert') return;
       var link = e.target.closest ? e.target.closest('a[href]') : null;
       if (link && link.getAttribute('href')) {
-        var rawHref = link.getAttribute('href');
-        if (rawHref.indexOf('#') !== 0 && rawHref.indexOf('javascript:') !== 0) {
+        var rawHref = link.getAttribute('href').trim();
+        if (rawHref && rawHref.indexOf('#') !== 0 && rawHref.indexOf('javascript:') !== 0 && rawHref.indexOf('mailto:') !== 0 && rawHref.indexOf('tel:') !== 0 && rawHref.indexOf('/api/proxy') !== 0) {
           try {
-            var resolved = new URL(rawHref, CONFIG.initialTargetUrl).toString();
+            var resolved = new URL(rawHref, getLogicalUrl()).toString();
             e.preventDefault();
             window.location.href = '/api/proxy?url=' + encodeURIComponent(resolved);
           } catch (err) {}
         }
       }
-    }
-  }, true);
+    }, false);
+  }
 
   document.addEventListener('input', function(e) {
     if (mode !== 'record' || isStepforgeUi(e.target)) return;

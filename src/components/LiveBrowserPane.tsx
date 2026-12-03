@@ -51,14 +51,14 @@ export function LiveBrowserPane({
   };
 
   return (
-    <div className="bg-white border border-slate-200 rounded-lg flex flex-col overflow-hidden h-[660px]">
+    <div className="bg-white border border-slate-200 rounded-lg flex flex-col overflow-hidden min-h-[640px] h-[calc(100vh-205px)]">
       <div className="p-3 border-b border-slate-200 bg-slate-50/70 space-y-2.5">
         <form onSubmit={handleSubmit} className="flex items-center gap-2">
           <input
             type="text"
             value={urlInput}
             onChange={(e) => setUrlInput(e.target.value)}
-            placeholder="Enter /demo/store or https://example.com"
+            placeholder="Enter /demo/store or https://demoqa.com/"
             aria-label="Target Website URL"
             className="flex-1 min-w-0 px-3 py-1.5 text-xs font-mono bg-white border border-slate-300 rounded-md text-slate-900 focus:outline-none focus:border-blue-600"
           />
@@ -154,7 +154,7 @@ export function LiveBrowserPane({
             )}
             {mode === 'idle' && !bridgeConnected && (
               <span className="text-slate-500">
-                Connecting to target page bridge...
+                Loading target page and initializing recorder bridge...
               </span>
             )}
           </div>
