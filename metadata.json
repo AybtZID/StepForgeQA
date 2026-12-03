@@ -1,0 +1,6 @@
+{
+  "name": "StepForge QA",
+  "description": "Web QA automation studio for recording manual tests, exporting customizable Excel test cases, generating Selenium scripts in Node.js, Python, and Java, and running consistent automated suites.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
