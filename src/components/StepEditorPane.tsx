@@ -17,6 +17,8 @@ import {
 } from '../types/qa.ts';
 
 interface StepEditorPaneProps {
+  testCaseId?: string;
+  suiteName?: string;
   steps: TestStep[];
   selectedStepId: string | null;
   stepResults: Record<string, StepExecutionResult>;
@@ -34,6 +36,8 @@ interface StepEditorPaneProps {
 const STRATEGIES: LocatorStrategy[] = ['testid', 'id', 'name', 'css', 'xpath'];
 
 export function StepEditorPane({
+  testCaseId,
+  suiteName,
   steps,
   selectedStepId,
   stepResults,
@@ -56,11 +60,13 @@ export function StepEditorPane({
     : null;
 
   return (
-    <div className="bg-white border border-slate-200 rounded-lg flex flex-col min-h-[640px] h-[calc(100vh-205px)] overflow-hidden">
+    <div className="bg-white border border-slate-200 rounded-lg flex flex-col min-h-[620px] h-[calc(100vh-230px)] overflow-hidden">
       <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between gap-2 bg-slate-50/70">
-        <div>
+        <div className="min-w-0">
           <h3 className="text-sm font-semibold text-slate-900">Recorded Test Steps</h3>
-          <p className="text-[11px] text-slate-500 tabular-nums">
+          <p className="text-[11px] text-slate-500 tabular-nums truncate">
+            {testCaseId ? `${testCaseId} · ` : ''}
+            {suiteName ? `${suiteName} · ` : ''}
             {steps.filter((s) => s.enabled).length} enabled · {steps.length} total
           </p>
         </div>
@@ -90,7 +96,7 @@ export function StepEditorPane({
           <div className="p-8 text-center">
             <p className="text-sm font-medium text-slate-700">No steps recorded yet</p>
             <p className="mt-1 text-xs text-slate-500 max-w-xs mx-auto">
-              Click Record Manual Flow in the browser pane to capture clicks and inputs, or add a step manually.
+              Click Open in New Window and toggle Record to capture manual actions, or insert a step below.
             </p>
             <button
               type="button"

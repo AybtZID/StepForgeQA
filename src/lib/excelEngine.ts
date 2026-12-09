@@ -276,7 +276,7 @@ export async function importSuiteFromExcel(
   });
 
   const openStep = steps.find((s) => s.action === 'open' && s.value);
-  const targetUrl = summaryTargetUrl || metaMap.targetUrl || openStep?.value || '/demo/store';
+  const targetUrl = summaryTargetUrl || metaMap.targetUrl || openStep?.value || 'https://demoqa.com/';
   const now = new Date().toISOString();
 
   return {

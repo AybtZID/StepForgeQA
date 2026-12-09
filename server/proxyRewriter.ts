@@ -88,7 +88,7 @@ export function rewriteJsImports(js: string, jsBaseUrl: string): string {
   return out;
 }
 
-function buildEarlyProxyShim(targetUrl: string): string {
+function buildEarlyProxyShim(targetUrl: string, targetKind: 'record' | 'runner' | 'headless'): string {
   let targetOrigin = '';
   let targetPath = '/';
   try {
@@ -103,6 +103,7 @@ function buildEarlyProxyShim(targetUrl: string): string {
     targetUrl,
     targetOrigin,
     targetPath,
+    targetKind,
   });
 
   return `<script data-stepforge-shim="true">
@@ -118,7 +119,7 @@ function buildEarlyProxyShim(targetUrl: string): string {
   var origReplace = window.history.replaceState.bind(window.history);
 
   function shouldBypassPath(path) {
-    return path.indexOf('/api/proxy') === 0 || path.indexOf('/demo/') === 0;
+    return path.indexOf('/api/proxy') === 0;
   }
 
   function toProxyEndpoint(rawUrl) {
@@ -161,7 +162,16 @@ function buildEarlyProxyShim(targetUrl: string): string {
         resolved = new URL(resolved.pathname + resolved.search + resolved.hash, CFG.targetOrigin);
       }
       window.__stepforgeCurrentUrl = resolved.toString();
-      window.parent.postMessage({ channel: 'stepforge-qa', type: 'URL_CHANGED', url: window.__stepforgeCurrentUrl }, '*');
+      var urlMsg = { channel: 'stepforge-qa', targetKind: CFG.targetKind || 'record', type: 'URL_CHANGED', url: window.__stepforgeCurrentUrl };
+      if (window.parent && window.parent !== window) window.parent.postMessage(urlMsg, '*');
+      if (window.opener && !window.opener.closed) window.opener.postMessage(urlMsg, '*');
+      if (typeof BroadcastChannel !== 'undefined') {
+        try {
+          var ch = new BroadcastChannel('stepforge-qa');
+          ch.postMessage(urlMsg);
+          ch.close();
+        } catch (err) {}
+      }
     } catch (e) {}
   }
 
@@ -256,11 +266,29 @@ function buildEarlyProxyShim(targetUrl: string): string {
     }
     return origSetAttr.call(this, name, value);
   };
+
+  if (typeof window.open === 'function') {
+    var origWindowOpen = window.open.bind(window);
+    window.open = function(url, target, features) {
+      if (url != null && String(url).trim() !== '') {
+        var proxied = toProxyEndpoint(url);
+        if (typeof proxied === 'string' && proxied.indexOf('/api/proxy') === 0 && proxied.indexOf('sf_target=') === -1) {
+          proxied += (proxied.indexOf('?') === -1 ? '?' : '&') + 'sf_target=' + encodeURIComponent(CFG.targetKind || 'window');
+        }
+        return origWindowOpen(proxied, target, features);
+      }
+      return origWindowOpen(url, target, features);
+    };
+  }
 })();
 </script>`;
 }
 
-export function rewriteProxiedHtml(html: string, targetUrl: string): string {
+export function rewriteProxiedHtml(
+  html: string,
+  targetUrl: string,
+  targetKind: 'record' | 'runner' | 'headless' = 'record'
+): string {
   // Remove restrictive CSP meta tags and target <base> tags
   let out = html
     .replace(/<meta[^>]+http-equiv=["']?Content-Security-Policy["']?[^>]*>/gi, '')
@@ -311,8 +339,8 @@ export function rewriteProxiedHtml(html: string, targetUrl: string): string {
     }
   );
 
-  const shim = buildEarlyProxyShim(targetUrl);
-  const bridge = getRecorderBridgeScript({ initialTargetUrl: targetUrl, isProxy: true });
+  const shim = buildEarlyProxyShim(targetUrl, targetKind);
+  const bridge = getRecorderBridgeScript({ initialTargetUrl: targetUrl, targetKind });
 
   if (/<head[^>]*>/i.test(out)) {
     out = out.replace(/<head[^>]*>/i, (match) => `${match}\n${shim}`);

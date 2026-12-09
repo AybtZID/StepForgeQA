@@ -113,16 +113,17 @@ function toJavaBy(strategy: LocatorStrategy, locator: string): string {
   }
 }
 
-function generateNodeMocha(suite: TestSuite, baseOrigin: string): string {
+function generateNodeMocha(suite: TestSuite, baseOrigin: string, headless: boolean): string {
   const activeSteps = suite.steps.filter((s) => s.enabled);
   const startUrl = resolveFullUrl(suite.targetUrl, baseOrigin);
 
   const lines: string[] = [
-    `// Framework: Mocha + selenium-webdriver (Node.js)`,
+    `// Framework: Mocha + selenium-webdriver (Node.js${headless ? ' · Headless' : ''})`,
     `// Install: npm install selenium-webdriver mocha chromedriver`,
     `// Run: npx mocha ${snakeCase(suite.name)}.spec.js`,
     ``,
     `const { Builder, By, Key, until } = require('selenium-webdriver');`,
+    ...(headless ? [`const chrome = require('selenium-webdriver/chrome');`] : []),
     `const assert = require('node:assert/strict');`,
     ``,
     `const BASE_URL = process.env.TARGET_URL || ${escapeJsString(startUrl)};`,
@@ -132,7 +133,17 @@ function generateNodeMocha(suite: TestSuite, baseOrigin: string): string {
     `  let driver;`,
     ``,
     `  before(async function () {`,
-    `    driver = await new Builder().forBrowser('chrome').build();`,
+    ...(headless
+      ? [
+          `    const options = new chrome.Options().addArguments(`,
+          `      '--headless=new',`,
+          `      '--window-size=1440,900',`,
+          `      '--disable-gpu',`,
+          `      '--no-sandbox'`,
+          `    );`,
+          `    driver = await new Builder().forBrowser('chrome').setChromeOptions(options).build();`,
+        ]
+      : [`    driver = await new Builder().forBrowser('chrome').build();`]),
     `  });`,
     ``,
     `  after(async function () {`,
@@ -245,13 +256,13 @@ function generateNodeMocha(suite: TestSuite, baseOrigin: string): string {
   return lines.join('\n');
 }
 
-function generatePythonPytest(suite: TestSuite, baseOrigin: string): string {
+function generatePythonPytest(suite: TestSuite, baseOrigin: string, headless: boolean): string {
   const activeSteps = suite.steps.filter((s) => s.enabled);
   const startUrl = resolveFullUrl(suite.targetUrl, baseOrigin);
   const fnName = `test_${snakeCase(suite.name)}`;
 
   const lines: string[] = [
-    `# Framework: Pytest + selenium (Python)`,
+    `# Framework: Pytest + selenium (Python${headless ? ' · Headless' : ''})`,
     `# Install: pip install selenium pytest`,
     `# Run: pytest -v test_${snakeCase(suite.name)}.py`,
     ``,
@@ -269,8 +280,16 @@ function generatePythonPytest(suite: TestSuite, baseOrigin: string): string {
     `@pytest.fixture`,
     `def driver():`,
     `    options = webdriver.ChromeOptions()`,
+    ...(headless
+      ? [
+          `    options.add_argument("--headless=new")`,
+          `    options.add_argument("--window-size=1440,900")`,
+          `    options.add_argument("--disable-gpu")`,
+          `    options.add_argument("--no-sandbox")`,
+        ]
+      : []),
     `    browser = webdriver.Chrome(options=options)`,
-    `    browser.maximize_window()`,
+    ...(headless ? [] : [`    browser.maximize_window()`]),
     `    yield browser`,
     `    browser.quit()`,
     ``,
@@ -363,19 +382,20 @@ function generatePythonPytest(suite: TestSuite, baseOrigin: string): string {
   return lines.join('\n');
 }
 
-function generateJavaJunit5(suite: TestSuite, baseOrigin: string): string {
+function generateJavaJunit5(suite: TestSuite, baseOrigin: string, headless: boolean): string {
   const activeSteps = suite.steps.filter((s) => s.enabled);
   const startUrl = resolveFullUrl(suite.targetUrl, baseOrigin);
   const className = `${slugifyIdentifier(suite.name)}Test`;
 
   const lines: string[] = [
-    `// Framework: JUnit 5 + Selenium Java`,
+    `// Framework: JUnit 5 + Selenium Java${headless ? ' · Headless' : ''}`,
     `// Dependencies: org.seleniumhq.selenium:selenium-java + org.junit.jupiter:junit-jupiter`,
     `// Run: mvn test -Dtest=${className}`,
     ``,
     `import org.junit.jupiter.api.*;`,
     `import org.openqa.selenium.*;`,
     `import org.openqa.selenium.chrome.ChromeDriver;`,
+    ...(headless ? [`import org.openqa.selenium.chrome.ChromeOptions;`] : []),
     `import org.openqa.selenium.support.ui.*;`,
     `import java.time.Duration;`,
     ``,
@@ -385,8 +405,16 @@ function generateJavaJunit5(suite: TestSuite, baseOrigin: string): string {
     ``,
     `    @BeforeEach`,
     `    void setUp() {`,
-    `        driver = new ChromeDriver();`,
-    `        driver.manage().window().maximize();`,
+    ...(headless
+      ? [
+          `        ChromeOptions options = new ChromeOptions();`,
+          `        options.addArguments("--headless=new", "--window-size=1440,900", "--disable-gpu", "--no-sandbox");`,
+          `        driver = new ChromeDriver(options);`,
+        ]
+      : [
+          `        driver = new ChromeDriver();`,
+          `        driver.manage().window().maximize();`,
+        ]),
     `    }`,
     ``,
     `    @AfterEach`,
@@ -497,26 +525,28 @@ function generateJavaJunit5(suite: TestSuite, baseOrigin: string): string {
 export function generateSeleniumScript(
   suite: TestSuite,
   language: SeleniumLanguage,
-  baseOrigin: string
+  baseOrigin: string,
+  options?: { headless?: boolean }
 ): { code: string; filename: string; runCommand: string } {
+  const headless = Boolean(options?.headless);
   const baseSlug = snakeCase(suite.name);
   if (language === 'nodejs') {
     return {
-      code: generateNodeMocha(suite, baseOrigin),
+      code: generateNodeMocha(suite, baseOrigin, headless),
       filename: `${baseSlug}.spec.js`,
       runCommand: `npx mocha ${baseSlug}.spec.js`,
     };
   }
   if (language === 'python') {
     return {
-      code: generatePythonPytest(suite, baseOrigin),
+      code: generatePythonPytest(suite, baseOrigin, headless),
       filename: `test_${baseSlug}.py`,
       runCommand: `pytest -v test_${baseSlug}.py`,
     };
   }
   const javaClass = `${slugifyIdentifier(suite.name)}Test`;
   return {
-    code: generateJavaJunit5(suite, baseOrigin),
+    code: generateJavaJunit5(suite, baseOrigin, headless),
     filename: `${javaClass}.java`,
     runCommand: `mvn test -Dtest=${javaClass}`,
   };

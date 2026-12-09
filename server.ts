@@ -9,7 +9,6 @@ import {
   rewriteJsImports,
   rewriteProxiedHtml,
 } from './server/proxyRewriter.ts';
-import { renderDemoSite } from './server/demoSites.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -88,17 +87,6 @@ async function fetchWithSafeRedirects(
 async function startServer() {
   const app = express();
 
-  // Built-in interactive demo applications
-  app.get('/demo/:slug', (req, res) => {
-    const html = renderDemoSite(req.params.slug);
-    if (!html) {
-      res.status(404).send('Demo site not found.');
-      return;
-    }
-    res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.send(html);
-  });
-
   // SSRF-hardened reverse proxy for live external website testing (HTML, CSS, JS, images, API calls)
   app.all('/api/proxy', express.raw({ type: '*/*', limit: '2mb' }), async (req, res) => {
     const method = req.method.toUpperCase();
@@ -108,6 +96,9 @@ async function startServer() {
     }
 
     const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    const rawTarget = typeof req.query.sf_target === 'string' ? req.query.sf_target : 'record';
+    const targetKind: 'record' | 'runner' | 'headless' =
+      rawTarget === 'headless' ? 'headless' : rawTarget === 'runner' ? 'runner' : 'record';
     if (!rawUrl) {
       res.status(400).send('Missing ?url= parameter.');
       return;
@@ -131,7 +122,7 @@ async function startServer() {
       }
 
       if (contentType.includes('text/html') || contentType.includes('application/xhtml+xml')) {
-        const html = rewriteProxiedHtml(buf.toString('utf-8'), finalUrl);
+        const html = rewriteProxiedHtml(buf.toString('utf-8'), finalUrl, targetKind);
         res.status(response.status);
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
         res.setHeader('Cache-Control', 'no-store');

@@ -67,6 +67,7 @@ export interface StepExecutionResult {
   actualValue: string;
   errorMessage?: string;
   durationMs: number;
+  navigated?: boolean;
 }
 
 export interface TestRunResult {
@@ -75,6 +76,7 @@ export interface TestRunResult {
   suiteName: string;
   testCaseId: string;
   targetUrl: string;
+  headless: boolean;
   startedAt: string;
   finishedAt: string;
   durationMs: number;
@@ -130,25 +132,4 @@ export const ACTION_OPTIONS: Array<{ value: StepAction; label: string; needsLoca
   { value: 'assertVisible', label: 'Assert Visible', needsLocator: true, needsValue: false, isAssertion: true },
   { value: 'assertValue', label: 'Assert Input Value', needsLocator: true, needsValue: false, isAssertion: true },
   { value: 'assertUrl', label: 'Assert URL Contains', needsLocator: false, needsValue: false, isAssertion: true },
-];
-
-export const DEMO_TARGETS = [
-  {
-    id: 'demo-store',
-    name: 'Northwind Gear Storefront',
-    url: '/demo/store',
-    summary: 'E-commerce catalog filter, cart, promo code & checkout flow',
-  },
-  {
-    id: 'demo-auth',
-    name: 'CloudDesk Auth Portal',
-    url: '/demo/auth',
-    summary: 'Login validation, session state & profile settings update',
-  },
-  {
-    id: 'demo-workspace',
-    name: 'SprintFlow Task Tracker',
-    url: '/demo/workspace',
-    summary: 'Task creation, priority select, filtering & completion toggle',
-  },
 ];

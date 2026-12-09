@@ -86,6 +86,8 @@ export function RunHistoryView({
                     <div className="mt-1 text-[11px] text-slate-500 flex items-center gap-1.5 tabular-nums">
                       <span>{run.testCaseId}</span>
                       <span aria-hidden="true">·</span>
+                      <span>{run.headless ? 'Headless' : 'Window'}</span>
+                      <span aria-hidden="true">·</span>
                       <span>{passRate}% pass ({run.passedCount}/{total})</span>
                       <span aria-hidden="true">·</span>
                       <span>{run.durationMs}ms</span>
@@ -108,7 +110,7 @@ export function RunHistoryView({
                       {activeRun.suiteName} ({activeRun.testCaseId})
                     </h3>
                     <p className="text-xs text-slate-500 font-mono truncate">
-                      {activeRun.targetUrl} · {activeRun.durationMs}ms total
+                      {activeRun.headless ? 'Headless' : 'Window'} · {activeRun.targetUrl} · {activeRun.durationMs}ms total
                     </p>
                   </div>
                   <button
